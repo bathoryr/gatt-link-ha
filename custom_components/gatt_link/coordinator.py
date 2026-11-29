@@ -522,8 +522,19 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._last_error = error
 
     @callback
-    def _record_success(self, communication_timestamp: datetime | None = None) -> None:
-        """Record successful communication and complete a pending recovery."""
+    def _record_success(self, communication_timestamp: datetime | None = None) -> bool:
+        """Record communication if its timestamp advances from the last success."""
+        timestamp = (
+            communication_timestamp
+            if communication_timestamp is not None
+            else dt_util.utcnow()
+        )
+        if (
+            communication_timestamp is not None
+            and self._last_successful_communication is not None
+            and communication_timestamp <= self._last_successful_communication
+        ):
+            return False
         if self._connection_recovery_pending and self._has_connected_once:
             self._reconnect_count += 1
             self._connection_recovery_pending = False
@@ -531,12 +542,9 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._connection_status = (
             "connected" if self.connection_mode is ConnectionMode.PUSH else "available"
         )
-        self._last_successful_communication = (
-            communication_timestamp
-            if communication_timestamp is not None
-            else dt_util.utcnow()
-        )
+        self._last_successful_communication = timestamp
         self._last_error = "none"
+        return True
 
     @callback
     def _log_unavailable(self) -> None:
@@ -564,15 +572,16 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
 
         if self._push_callback_last_updated is None:
             self._push_callback_last_updated = state.last_updated
-            if state.sensors != GattSensorData():
-                self._record_success(state.last_updated)
+            if state.sensors != GattSensorData() and self._record_success(
+                state.last_updated
+            ):
                 self._log_recovered()
                 async_delete_proxy_slots_issue(self.hass, self._config_entry)
         elif state.last_updated != self._push_callback_last_updated:
             self._push_callback_last_updated = state.last_updated
-            self._record_success(state.last_updated)
-            self._log_recovered()
-            async_delete_proxy_slots_issue(self.hass, self._config_entry)
+            if self._record_success(state.last_updated):
+                self._log_recovered()
+                async_delete_proxy_slots_issue(self.hass, self._config_entry)
 
         self.async_set_updated_data(state)
 

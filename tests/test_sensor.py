@@ -319,6 +319,61 @@ async def test_push_start_without_sensor_data_keeps_timestamp_unknown(
 
 
 @pytest.mark.asyncio
+async def test_push_reconnect_rejects_retained_sensor_state(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+) -> None:
+    """Retained sensor values on reconnect are not new communication."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coordinator = entry.runtime_data
+    client = mock_gatt_link_client.clients[0]
+
+    initial_timestamp = coordinator.last_successful_communication
+    assert initial_timestamp is not None
+
+    client.disconnect()
+    assert coordinator.connection_status == "reconnecting"
+
+    client.publish(
+        replace(
+            DEFAULT_STATE,
+            sensors=replace(DEFAULT_STATE.sensors, temperature=20.0),
+            supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
+            last_updated=initial_timestamp,
+        )
+    )
+
+    assert coordinator.connection_status == "reconnecting"
+    assert coordinator.last_successful_communication == initial_timestamp
+    assert coordinator.reconnect_count == 0
+    assert coordinator.data_freshness == "stale"
+
+    sensor_timestamp = initial_timestamp + timedelta(seconds=1)
+    client.publish(
+        replace(
+            DEFAULT_STATE,
+            sensors=replace(DEFAULT_STATE.sensors, temperature=21.5),
+            supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
+            last_updated=sensor_timestamp,
+        )
+    )
+
+    assert coordinator.connection_status == "connected"
+    assert coordinator.last_successful_communication == sensor_timestamp
+    assert coordinator.reconnect_count == 1
+    assert coordinator.data_freshness == "fresh"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
 async def test_push_timestamp_tracks_communication_only(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
