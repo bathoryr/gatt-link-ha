@@ -2,6 +2,52 @@
 
 <!-- version list -->
 
+## v0.8.0 (2026-11-29)
+
+### Bug Fixes
+
+- Distinguish push initialization callbacks
+  ([`70902d6`](https://github.com/infoyouth/gatt-link-ha/commit/70902d6c9cecd12a9fe88f7f4b6ff636c6c035b1))
+
+- Harden connection lifecycle diagnostics
+  ([`ab1d420`](https://github.com/infoyouth/gatt-link-ha/commit/ab1d420e585936abb05922cbba80d71282a07a8d))
+
+- Preserve unavailable sensors for retained push state
+  ([`a4de710`](https://github.com/infoyouth/gatt-link-ha/commit/a4de7100fb7cb278b7da2145bcb334f191b0aef1))
+
+- Reject stale push reconnect data
+  ([`d214929`](https://github.com/infoyouth/gatt-link-ha/commit/d214929db02d8e5ae81f4cd58b48a94f193f7c21))
+
+- Separate push connection from sensor data
+  ([`ce6d916`](https://github.com/infoyouth/gatt-link-ha/commit/ce6d9167e40366bb4a02e9f73bc3a8c8f39af9c2))
+
+### Chores
+
+- **deps**: Update dependency ubuntu to v26
+  ([`e4490b7`](https://github.com/infoyouth/gatt-link-ha/commit/e4490b7152f8261d3a248a9efc9719daf7893b0c))
+
+### Continuous Integration
+
+- Use Python 3.14 patch line
+  ([`552449d`](https://github.com/infoyouth/gatt-link-ha/commit/552449d2227047768c549fe7b55bb7f4771a40b5))
+
+### Features
+
+- Add connection lifecycle diagnostics
+  ([`614e6ce`](https://github.com/infoyouth/gatt-link-ha/commit/614e6cee1b58945e5a08f1e593fcc5f73ba3ec61))
+
+### Testing
+
+- Harden integration regressions
+  ([`0b60499`](https://github.com/infoyouth/gatt-link-ha/commit/0b60499f76a94725866d7606a66ed6e76154aa08))
+
+- Model partial BLE startup cleanup
+  ([`bece811`](https://github.com/infoyouth/gatt-link-ha/commit/bece81110632551cd677a4eccaf27ff3b47db0ab))
+
+- Model push callback timestamps
+  ([`40d7948`](https://github.com/infoyouth/gatt-link-ha/commit/40d7948e15f5d6ffa2cf52aa45481a4ea1fddac0))
+
+
 ## v0.7.14 (2026-11-27)
 
 ### Bug Fixes
