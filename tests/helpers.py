@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime
 
 from bleak.backends.device import BLEDevice
 from gatt_link_ble import ConnectionMode, GattDeviceState, GattSensorData
@@ -90,7 +92,12 @@ class FakeGattLinkClient:
                 raise self.start_error
             self.active = True
             if self.state_callback is not None and self.publish_on_start:
-                self.state_callback(self.state)
+                startup_state = replace(
+                    self.state,
+                    last_updated=datetime.now(UTC),
+                )
+                self.state = startup_state
+                self.state_callback(startup_state)
             succeeded = True
         finally:
             if not succeeded:
@@ -126,8 +133,15 @@ class FakeGattLinkClient:
         finally:
             self.stop_in_progress = False
 
-    def publish(self, state: GattDeviceState) -> None:
+    def publish(
+        self,
+        state: GattDeviceState,
+        *,
+        advance_timestamp: bool = True,
+    ) -> None:
         """Simulate a library state callback."""
+        if advance_timestamp:
+            state = replace(state, last_updated=datetime.now(UTC))
         self.state = state
         if self.state_callback is not None:
             self.state_callback(state)

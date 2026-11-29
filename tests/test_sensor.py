@@ -267,7 +267,8 @@ async def test_push_initialization_callback_precedes_sensor_data(
             sensors=GattSensorData(),
             supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
             last_updated=initialization_timestamp,
-        )
+        ),
+        advance_timestamp=False,
     )
 
     assert coordinator.connection_status == "connected"
@@ -281,7 +282,8 @@ async def test_push_initialization_callback_precedes_sensor_data(
             supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
             sensors=replace(DEFAULT_STATE.sensors, temperature=21.5),
             last_updated=sensor_timestamp,
-        )
+        ),
+        advance_timestamp=False,
     )
 
     assert coordinator.last_successful_communication == sensor_timestamp
@@ -348,7 +350,8 @@ async def test_push_reconnect_rejects_retained_sensor_state(
             sensors=replace(DEFAULT_STATE.sensors, temperature=20.0),
             supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
             last_updated=initial_timestamp,
-        )
+        ),
+        advance_timestamp=False,
     )
 
     assert coordinator.connection_status == "reconnecting"
@@ -363,7 +366,8 @@ async def test_push_reconnect_rejects_retained_sensor_state(
             sensors=replace(DEFAULT_STATE.sensors, temperature=21.5),
             supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
             last_updated=sensor_timestamp,
-        )
+        ),
+        advance_timestamp=False,
     )
 
     assert coordinator.connection_status == "connected"
@@ -404,7 +408,10 @@ async def test_push_timestamp_tracks_communication_only(
 
     notification_timestamp = refresh_timestamp + timedelta(minutes=1)
     monkeypatch.setattr(dt_util, "utcnow", lambda: notification_timestamp)
-    client.publish(replace(DEFAULT_STATE, last_updated=notification_timestamp))
+    client.publish(
+        replace(DEFAULT_STATE, last_updated=notification_timestamp),
+        advance_timestamp=False,
+    )
     assert coordinator.last_successful_communication == notification_timestamp
     assert await hass.config_entries.async_unload(entry.entry_id)
 
