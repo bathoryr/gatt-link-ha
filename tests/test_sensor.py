@@ -16,6 +16,7 @@ from custom_components.gatt_link.const import (
     CONNECTION_MODE_POLL_AND_DISCONNECT,
     DOMAIN,
 )
+from gatt_link_ble import GattSensorData
 from gatt_link_ble.const import (
     BATTERY_LEVEL_CHAR_UUID,
     TEMPERATURE_CHAR_UUID,
@@ -241,6 +242,54 @@ async def test_push_diagnostics_track_discovery_and_reconnect(
 
 
 @pytest.mark.asyncio
+async def test_push_initialization_callback_precedes_sensor_data(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+) -> None:
+    """Capability initialization is not sensor communication until readings arrive."""
+    mock_gatt_link_client.publish_on_start = False
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coordinator = entry.runtime_data
+    client = mock_gatt_link_client.clients[0]
+
+    initialization_timestamp = dt_util.utcnow()
+    client.publish(
+        replace(
+            DEFAULT_STATE,
+            sensors=GattSensorData(),
+            supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
+            last_updated=initialization_timestamp,
+        )
+    )
+
+    assert coordinator.connection_status == "connected"
+    assert coordinator.last_successful_communication is None
+    assert coordinator.data_freshness == "unknown"
+
+    sensor_timestamp = initialization_timestamp + timedelta(seconds=1)
+    client.publish(
+        replace(
+            DEFAULT_STATE,
+            supported_features=frozenset({TEMPERATURE_CHAR_UUID}),
+            sensors=replace(DEFAULT_STATE.sensors, temperature=21.5),
+            last_updated=sensor_timestamp,
+        )
+    )
+
+    assert coordinator.last_successful_communication == sensor_timestamp
+    assert coordinator.data_freshness == "fresh"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
 async def test_push_start_without_sensor_data_keeps_timestamp_unknown(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
@@ -300,7 +349,7 @@ async def test_push_timestamp_tracks_communication_only(
 
     notification_timestamp = refresh_timestamp + timedelta(minutes=1)
     monkeypatch.setattr(dt_util, "utcnow", lambda: notification_timestamp)
-    client.publish(DEFAULT_STATE)
+    client.publish(replace(DEFAULT_STATE, last_updated=notification_timestamp))
     assert coordinator.last_successful_communication == notification_timestamp
     assert await hass.config_entries.async_unload(entry.entry_id)
 

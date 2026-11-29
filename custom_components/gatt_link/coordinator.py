@@ -13,6 +13,7 @@ from gatt_link_ble import (
     GattDeviceState,
     GattLinkClient,
     GattLinkError,
+    GattSensorData,
 )
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
@@ -96,6 +97,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._reconnect_count = 0
         self._has_connected_once = False
         self._connection_recovery_pending = False
+        self._push_callback_last_updated: datetime | None = None
         self._unsub_freshness_check: Callable[[], None] | None = None
         self._unsub_bluetooth_callback: Callable[[], None] | None = None
         self._unsub_connection_retry: Callable[[], None] | None = None
@@ -290,6 +292,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             )
             _LOGGER.debug("Starting PUSH client for %s", self.device_name)
             self._push_started = True
+            self._push_callback_last_updated = None
             start_task = self._config_entry.async_create_task(
                 self.hass,
                 client.start(),
@@ -519,7 +522,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._last_error = error
 
     @callback
-    def _record_success(self) -> None:
+    def _record_success(self, communication_timestamp: datetime | None = None) -> None:
         """Record successful communication and complete a pending recovery."""
         if self._connection_recovery_pending and self._has_connected_once:
             self._reconnect_count += 1
@@ -528,7 +531,11 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._connection_status = (
             "connected" if self.connection_mode is ConnectionMode.PUSH else "available"
         )
-        self._last_successful_communication = dt_util.utcnow()
+        self._last_successful_communication = (
+            communication_timestamp
+            if communication_timestamp is not None
+            else dt_util.utcnow()
+        )
         self._last_error = "none"
 
     @callback
@@ -551,12 +558,23 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
 
     @callback
     def _handle_state_update(self, state: GattDeviceState) -> None:
-        """Publish state updates after the initial connection has started."""
-        if self._push_started and not self._shutdown:
-            self._record_success()
+        """Publish PUSH states and record only actual sensor communication."""
+        if not self._push_started or self._shutdown:
+            return
+
+        if self._push_callback_last_updated is None:
+            self._push_callback_last_updated = state.last_updated
+            if state.sensors != GattSensorData():
+                self._record_success(state.last_updated)
+                self._log_recovered()
+                async_delete_proxy_slots_issue(self.hass, self._config_entry)
+        elif state.last_updated != self._push_callback_last_updated:
+            self._push_callback_last_updated = state.last_updated
+            self._record_success(state.last_updated)
             self._log_recovered()
             async_delete_proxy_slots_issue(self.hass, self._config_entry)
-            self.async_set_updated_data(state)
+
+        self.async_set_updated_data(state)
 
     @callback
     def _handle_disconnect(self) -> None:
@@ -565,6 +583,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             return
         self._connection_status = "reconnecting"
         self._last_error = "connection_lost"
+        self._push_callback_last_updated = None
         self._connection_recovery_pending = True
         self._log_unavailable()
         self.async_set_update_error(
