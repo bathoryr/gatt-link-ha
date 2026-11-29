@@ -241,6 +241,35 @@ async def test_push_diagnostics_track_discovery_and_reconnect(
 
 
 @pytest.mark.asyncio
+async def test_push_start_without_sensor_data_keeps_timestamp_unknown(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+) -> None:
+    """A PUSH connection or subscription alone is not device data communication."""
+    mock_gatt_link_client.publish_on_start = False
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coordinator = entry.runtime_data
+
+    assert coordinator.connection_status == "connected"
+    assert coordinator.last_successful_communication is None
+    assert coordinator.data_freshness == "unknown"
+    assert _state_value(hass, "sensor.thingy_connection_status") == "connected"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "unknown"
+    assert (
+        _state_value(hass, "sensor.thingy_last_successful_communication") == "unknown"
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
 async def test_push_timestamp_tracks_communication_only(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,

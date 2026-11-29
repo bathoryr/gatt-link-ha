@@ -49,6 +49,7 @@ class FakeGattLinkClient:
         disconnect_callback: Callable[[], None] | None = None,
         state: GattDeviceState,
         start_gate: asyncio.Event | None = None,
+        publish_on_start: bool = True,
     ) -> None:
         """Create a mock client."""
         self.ble_device = ble_device() if callable(ble_device) else ble_device
@@ -58,6 +59,7 @@ class FakeGattLinkClient:
         self.disconnect_callback = disconnect_callback
         self.state = state
         self.start_gate = start_gate
+        self.publish_on_start = publish_on_start
         self.start_entered = asyncio.Event()
         self.poll_gate: asyncio.Event | None = None
         self.poll_entered = asyncio.Event()
@@ -87,7 +89,7 @@ class FakeGattLinkClient:
             if self.start_error is not None:
                 raise self.start_error
             self.active = True
-            if self.state_callback is not None:
+            if self.state_callback is not None and self.publish_on_start:
                 self.state_callback(self.state)
             succeeded = True
         finally:
@@ -147,6 +149,7 @@ class FakeGattLinkClientFactory:
         self.start_gate: asyncio.Event | None = None
         self.poll_gate: asyncio.Event | None = None
         self.stop_gate: asyncio.Event | None = None
+        self.publish_on_start = True
         self.client_created = asyncio.Event()
         self.clients: list[FakeGattLinkClient] = []
 
@@ -168,6 +171,7 @@ class FakeGattLinkClientFactory:
             disconnect_callback=disconnect_callback,
             state=self.state,
             start_gate=self.start_gate,
+            publish_on_start=self.publish_on_start,
         )
         client.start_error = self.start_error
         client.poll_error = self.poll_error

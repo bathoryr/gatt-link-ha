@@ -289,6 +289,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                 disconnect_callback=self._handle_disconnect,
             )
             _LOGGER.debug("Starting PUSH client for %s", self.device_name)
+            self._push_started = True
             start_task = self._config_entry.async_create_task(
                 self.hass,
                 client.start(),
@@ -298,6 +299,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             try:
                 await start_task
             except GattLinkError as err:
+                self._push_started = False
                 _LOGGER.debug(
                     "PUSH client start failed for %s (%s)",
                     self.device_name,
@@ -314,6 +316,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     translation_key="connection_failed",
                 ) from err
             except Exception:
+                self._push_started = False
                 self._set_connection_error("unavailable", "connection_failed")
                 self._log_unavailable()
                 raise
@@ -321,8 +324,12 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                 if self._push_start_task is start_task:
                     self._push_start_task = None
             self._client = client
-            self._push_started = True
-            self._record_success()
+            self._connection_status = (
+                "connected"
+                if self.connection_mode is ConnectionMode.PUSH
+                else "available"
+            )
+            self._last_error = "none"
             self._log_recovered()
             _LOGGER.debug("PUSH client started for %s", self.device_name)
             async_delete_proxy_slots_issue(self.hass, self._config_entry)
