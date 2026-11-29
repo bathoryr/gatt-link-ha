@@ -358,6 +358,7 @@ async def test_push_reconnect_rejects_retained_sensor_state(
     assert coordinator.last_successful_communication == initial_timestamp
     assert coordinator.reconnect_count == 0
     assert coordinator.data_freshness == "stale"
+    assert _state_value(hass, "sensor.thingy_temperature") == STATE_UNAVAILABLE
 
     sensor_timestamp = initial_timestamp + timedelta(seconds=1)
     client.publish(
@@ -374,6 +375,7 @@ async def test_push_reconnect_rejects_retained_sensor_state(
     assert coordinator.last_successful_communication == sensor_timestamp
     assert coordinator.reconnect_count == 1
     assert coordinator.data_freshness == "fresh"
+    assert _state_value(hass, "sensor.thingy_temperature") == "21.5"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

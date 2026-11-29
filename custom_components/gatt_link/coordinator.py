@@ -565,25 +565,34 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             self._unavailable_logged = False
 
     @callback
+    def _publish_state_without_success(self, state: GattDeviceState) -> None:
+        """Publish metadata or retained state without marking sensor success."""
+        self.data = state
+        self.async_update_listeners()
+
+    @callback
     def _handle_state_update(self, state: GattDeviceState) -> None:
         """Publish PUSH states and record only actual sensor communication."""
         if not self._push_started or self._shutdown:
             return
 
+        communication_received = False
         if self._push_callback_last_updated is None:
             self._push_callback_last_updated = state.last_updated
-            if state.sensors != GattSensorData() and self._record_success(
-                state.last_updated
-            ):
-                self._log_recovered()
-                async_delete_proxy_slots_issue(self.hass, self._config_entry)
+            communication_received = (
+                state.sensors != GattSensorData()
+                and self._record_success(state.last_updated)
+            )
         elif state.last_updated != self._push_callback_last_updated:
             self._push_callback_last_updated = state.last_updated
-            if self._record_success(state.last_updated):
-                self._log_recovered()
-                async_delete_proxy_slots_issue(self.hass, self._config_entry)
+            communication_received = self._record_success(state.last_updated)
 
-        self.async_set_updated_data(state)
+        if communication_received:
+            self._log_recovered()
+            async_delete_proxy_slots_issue(self.hass, self._config_entry)
+            self.async_set_updated_data(state)
+        else:
+            self._publish_state_without_success(state)
 
     @callback
     def _handle_disconnect(self) -> None:
