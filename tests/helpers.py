@@ -12,7 +12,6 @@ from gatt_link_ble.const import (
     TEMPERATURE_CHAR_UUID,
     THINGY_GAS_CHAR_UUID,
 )
-from gatt_link_ble.exceptions import GattLinkError
 
 DEFAULT_STATE = GattDeviceState(
     address="AA:BB:CC:DD:EE:FF",
@@ -68,8 +67,8 @@ class FakeGattLinkClient:
         self.start_in_progress = False
         self.poll_in_progress = False
         self.stop_in_progress = False
-        self.start_error: GattLinkError | None = None
-        self.poll_error: GattLinkError | None = None
+        self.start_error: Exception | None = None
+        self.poll_error: Exception | None = None
         self.start_calls = 0
         self.start_cleanup_calls = 0
         self.poll_calls = 0
@@ -143,8 +142,8 @@ class FakeGattLinkClientFactory:
     def __init__(self) -> None:
         """Initialize the factory."""
         self.state = DEFAULT_STATE
-        self.start_error: GattLinkError | None = None
-        self.poll_error: GattLinkError | None = None
+        self.start_error: Exception | None = None
+        self.poll_error: Exception | None = None
         self.start_gate: asyncio.Event | None = None
         self.poll_gate: asyncio.Event | None = None
         self.stop_gate: asyncio.Event | None = None

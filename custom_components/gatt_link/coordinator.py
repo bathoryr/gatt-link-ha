@@ -209,14 +209,6 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         )
 
     @callback
-    @override
-    def _async_refresh_finished(self) -> None:
-        """Record successful coordinator refreshes for diagnostics."""
-        super()._async_refresh_finished()
-        if self.last_update_success:
-            self._record_success()
-
-    @callback
     def _async_check_data_freshness(self, _now: datetime) -> None:
         """Refresh entity availability when polled data becomes stale."""
         if not self._shutdown and not self.data_is_fresh:
@@ -257,13 +249,17 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     self._set_connection_error("unavailable", "connection_failed")
                     self._log_unavailable()
                 else:
-                    self._last_error = "read_failed"
-                    self._connection_status = "available"
+                    self._set_connection_error("unavailable", "read_failed")
                 async_handle_connection_error(self.hass, self._config_entry, err)
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="read_failed",
                 ) from err
+            except Exception:
+                self._set_connection_error("unavailable", "read_failed")
+                self._log_unavailable()
+                raise
+            self._record_success()
             self._log_recovered()
             _LOGGER.debug("Poll succeeded for %s", self.device_name)
             async_delete_proxy_slots_issue(self.hass, self._config_entry)
@@ -282,7 +278,9 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     translation_domain=DOMAIN,
                     translation_key="bluetooth_device_unavailable",
                 )
-            self._connection_status = "connecting"
+            self._connection_status = (
+                "reconnecting" if self._connection_recovery_pending else "connecting"
+            )
             client = GattLinkClient(
                 self._get_ble_device_for_reconnect,
                 mode=ConnectionMode.PUSH,
@@ -315,11 +313,16 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     translation_domain=DOMAIN,
                     translation_key="connection_failed",
                 ) from err
+            except Exception:
+                self._set_connection_error("unavailable", "connection_failed")
+                self._log_unavailable()
+                raise
             finally:
                 if self._push_start_task is start_task:
                     self._push_start_task = None
             self._client = client
             self._push_started = True
+            self._record_success()
             self._log_recovered()
             _LOGGER.debug("PUSH client started for %s", self.device_name)
             async_delete_proxy_slots_issue(self.hass, self._config_entry)
@@ -504,10 +507,9 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
 
     @callback
     def _set_connection_error(self, status: str, error: str) -> None:
-        """Record a stable connection state and mark recovery as pending."""
+        """Record a stable connection state for a failed operation."""
         self._connection_status = status
         self._last_error = error
-        self._connection_recovery_pending = True
 
     @callback
     def _record_success(self) -> None:
@@ -568,6 +570,8 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
     async def async_shutdown(self) -> None:
         """Stop the BLE client and coordinator refresh tasks."""
         self._shutdown = True
+        self._connection_status = "unavailable"
+        self._last_error = "none"
         try:
             self._stop_connection_recovery()
             if self._unsub_freshness_check is not None:

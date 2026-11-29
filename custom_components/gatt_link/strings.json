@@ -81,6 +81,7 @@
         "name": "Connection status",
         "state": {
           "starting": "Starting",
+          "connecting": "Connecting",
           "connected": "Connected",
           "reconnecting": "Reconnecting",
           "available": "Available",

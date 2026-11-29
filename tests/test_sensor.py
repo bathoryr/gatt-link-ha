@@ -2,10 +2,12 @@
 
 import asyncio
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
+import custom_components.gatt_link.sensor as sensor_module
 import pytest
 from bleak.backends.device import BLEDevice
 from custom_components.gatt_link.const import (
@@ -239,6 +241,109 @@ async def test_push_diagnostics_track_discovery_and_reconnect(
 
 
 @pytest.mark.asyncio
+async def test_push_timestamp_tracks_communication_only(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PUSH timestamps change for notifications, not empty refreshes or disconnects."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    coordinator = entry.runtime_data
+    initial_timestamp = coordinator.last_successful_communication
+    assert initial_timestamp is not None
+
+    refresh_timestamp = initial_timestamp + timedelta(minutes=1)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: refresh_timestamp)
+    await coordinator.async_refresh()
+    assert coordinator.last_successful_communication == initial_timestamp
+
+    client = mock_gatt_link_client.clients[0]
+    client.disconnect()
+    assert coordinator.last_successful_communication == initial_timestamp
+
+    notification_timestamp = refresh_timestamp + timedelta(minutes=1)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: notification_timestamp)
+    client.publish(DEFAULT_STATE)
+    assert coordinator.last_successful_communication == notification_timestamp
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_poll_timestamp_tracks_success_and_failure(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Successful polls update timestamps while failed polls preserve them."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        options={
+            CONF_CONNECTION_MODE: CONNECTION_MODE_POLL_AND_DISCONNECT,
+            CONF_SCAN_INTERVAL: 37,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    coordinator = entry.runtime_data
+    initial_timestamp = coordinator.last_successful_communication
+    assert initial_timestamp is not None
+
+    mock_gatt_link_client.poll_error = GattConnectionError("read failed")
+    failed_timestamp = initial_timestamp + timedelta(minutes=1)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: failed_timestamp)
+    await coordinator.async_refresh()
+    assert coordinator.last_successful_communication == initial_timestamp
+
+    mock_gatt_link_client.poll_error = None
+    success_timestamp = failed_timestamp + timedelta(minutes=1)
+    monkeypatch.setattr(dt_util, "utcnow", lambda: success_timestamp)
+    await coordinator.async_refresh()
+    assert coordinator.last_successful_communication == success_timestamp
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_data_age_listener_cleanup(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The data-age timer is registered once and unsubscribed on unload."""
+    unsubscribe = Mock()
+    interval_calls: list[object] = []
+
+    def track(_hass: HomeAssistant, action: object, interval: object) -> object:
+        interval_calls.append((action, interval))
+        return unsubscribe
+
+    monkeypatch.setattr(sensor_module, "async_track_time_interval", track)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert len(interval_calls) == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    unsubscribe.assert_called_once_with()
+
+
+@pytest.mark.asyncio
 async def test_push_callbacks_after_unload_are_ignored(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
@@ -353,7 +458,7 @@ async def test_poll_failure_marks_sensor_unavailable_then_recovers(
     assert _state_value(hass, "sensor.thingy_connection_status") == "available"
     assert _state_value(hass, "sensor.thingy_data_freshness") == "fresh"
     assert _state_value(hass, "sensor.thingy_last_error") == "none"
-    assert _state_value(hass, "sensor.thingy_reconnect_count") == "1"
+    assert _state_value(hass, "sensor.thingy_reconnect_count") == "0"
     assert mock_gatt_link_client.outstanding_operations == 0
     assert mock_gatt_link_client.active_clients == ()
     assert await hass.config_entries.async_unload(entry.entry_id)

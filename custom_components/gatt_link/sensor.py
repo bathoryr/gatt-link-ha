@@ -164,6 +164,7 @@ DIAGNOSTIC_SENSORS: tuple[GattLinkDiagnosticSensorDescription, ...] = (
             device_class=SensorDeviceClass.ENUM,
             options=[
                 "starting",
+                "connecting",
                 "connected",
                 "reconnecting",
                 "available",

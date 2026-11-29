@@ -799,6 +799,57 @@ async def test_push_connection_error_keeps_setup_loaded_for_retry(
 
 
 @pytest.mark.asyncio
+async def test_unexpected_push_start_exception_leaves_unavailable_state(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+) -> None:
+    """An unexpected PUSH startup exception does not leave setup connecting."""
+    entry = _config_entry(hass)
+    mock_gatt_link_client.start_error = RuntimeError("unexpected startup failure")
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    coordinator = entry.runtime_data
+    assert coordinator.connection_status == "unavailable"
+    assert coordinator.last_error == "connection_failed"
+    assert isinstance(coordinator.last_exception, RuntimeError)
+    assert str(coordinator.last_exception) == "unexpected startup failure"
+    assert coordinator.reconnect_count == 0
+    assert mock_gatt_link_client.outstanding_operations == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_then_successful_push_reconnect_counts_once(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+) -> None:
+    """A failed reconnect stays uncounted until a later successful recovery."""
+    entry = _config_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    coordinator = entry.runtime_data
+    initial_timestamp = coordinator.last_successful_communication
+    assert initial_timestamp is not None
+
+    mock_gatt_link_client.clients[0].disconnect()
+    coordinator._client = None
+    mock_gatt_link_client.start_error = GattConnectionError("reconnect failed")
+    await coordinator.async_refresh()
+
+    assert coordinator.connection_status == "unavailable"
+    assert coordinator.last_error == "connection_failed"
+    assert coordinator.reconnect_count == 0
+
+    mock_gatt_link_client.start_error = None
+    await coordinator.async_refresh()
+
+    assert coordinator.connection_status == "connected"
+    assert coordinator.last_error == "none"
+    assert coordinator.reconnect_count == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
 async def test_push_setup_recovers_when_device_is_discovered(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
