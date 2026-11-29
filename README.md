@@ -52,6 +52,12 @@ Poll and disconnect is also available for lower proxy load. It reads data on a c
 
 If an ESP32 proxy cannot connect because its connection slots may be in use, the integration raises a repair issue and suggests switching the device to Poll and disconnect or freeing a connection slot. The issue clears after a successful connection.
 
+## Diagnostic entities
+
+The integration adds diagnostic-category entities for connection status, data freshness, last successful communication, last error, reconnect count, and data age. They remain available when ordinary sensor readings are unavailable.
+
+In Push mode, connection status reflects the persistent BLE connection. In Poll and disconnect mode, **Available** means the most recent poll connected successfully; the BLE connection is closed after each poll. Data freshness is **Stale** when a poll fails, the polling data exceeds two configured intervals, or a Push connection is lost. Data age is shown in seconds and refreshes periodically. The reconnect count tracks successful recoveries since the config entry was loaded.
+
 ## Troubleshooting
 
 - Device not offered for setup: confirm it is powered, nearby, connectable, and advertising a supported service.

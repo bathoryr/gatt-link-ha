@@ -55,6 +55,16 @@ async def test_diagnostics_redact_address_and_unique_id(
     )
     assert diagnostics["device_state"]["metadata"] == asdict(metadata)
     assert diagnostics["device_state"]["sensors"] == asdict(DEFAULT_STATE.sensors)
+    last_communication = entry.runtime_data.last_successful_communication
+    assert last_communication is not None
+    lifecycle = diagnostics["lifecycle"]
+    assert lifecycle["connection_status"] == "connected"
+    assert lifecycle["data_freshness"] == "fresh"
+    assert lifecycle["last_successful_communication"] == last_communication.isoformat()
+    assert lifecycle["last_error"] == "none"
+    assert lifecycle["reconnect_count"] == 0
+    assert isinstance(lifecycle["data_age_seconds"], int)
+    assert lifecycle["data_age_seconds"] >= 0
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -82,4 +92,12 @@ async def test_diagnostics_without_device_state(
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
 
     assert diagnostics["device_state"] is None
+    assert diagnostics["lifecycle"] == {
+        "connection_status": "unavailable",
+        "data_freshness": "unknown",
+        "last_successful_communication": None,
+        "last_error": "device_unavailable",
+        "reconnect_count": 0,
+        "data_age_seconds": None,
+    }
     assert await hass.config_entries.async_unload(entry.entry_id)

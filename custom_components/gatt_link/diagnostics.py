@@ -24,10 +24,24 @@ async def async_get_config_entry_diagnostics(
         device_state["last_updated"] = state.last_updated.isoformat()
         device_state["supported_features"] = sorted(state.supported_features)
 
+    coordinator = entry.runtime_data
+    last_communication = coordinator.last_successful_communication
+    lifecycle = {
+        "connection_status": coordinator.connection_status,
+        "data_freshness": coordinator.data_freshness,
+        "last_successful_communication": (
+            last_communication.isoformat() if last_communication is not None else None
+        ),
+        "last_error": coordinator.last_error,
+        "reconnect_count": coordinator.reconnect_count,
+        "data_age_seconds": coordinator.data_age_seconds,
+    }
+
     return async_redact_data(
         {
             "config_entry": entry.as_dict(),
             "device_state": device_state,
+            "lifecycle": lifecycle,
         },
         TO_REDACT,
     )

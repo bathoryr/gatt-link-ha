@@ -11,7 +11,7 @@ GATT Link connects supported Bluetooth devices into Home Assistant through the `
 - Bluetooth discovery and config flow
 - coordinator-driven polling and push updates
 - sensor entity creation and registry hygiene
-- availability and freshness tracking
+- availability, freshness, and connection lifecycle diagnostics
 - diagnostics redaction and repair issue handling
 - Home Assistant metadata and marketplace readiness
 
@@ -23,6 +23,8 @@ GATT Link connects supported Bluetooth devices into Home Assistant through the `
 - `custom_components/gatt_link/sensor.py`
 - `custom_components/gatt_link/diagnostics.py`
 - `custom_components/gatt_link/repairs.py`
+
+Diagnostic-category sensors expose connection status, data freshness, last successful communication, last error, reconnect count, and data age. They remain available when device measurement entities are unavailable.
 
 ## HA compatibility
 HACS metadata sets the minimum Home Assistant version to 2026.11. The project requires Python 3.14.2 or newer and uses strict typing and code quality checks.

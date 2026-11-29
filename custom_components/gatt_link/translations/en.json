@@ -76,6 +76,43 @@
       },
       "illuminance": {
         "name": "Illuminance (raw)"
+      },
+      "connection_status": {
+        "name": "Connection status",
+        "state": {
+          "starting": "Starting",
+          "connected": "Connected",
+          "reconnecting": "Reconnecting",
+          "available": "Available",
+          "unavailable": "Unavailable"
+        }
+      },
+      "data_freshness": {
+        "name": "Data freshness",
+        "state": {
+          "unknown": "Unknown",
+          "fresh": "Fresh",
+          "stale": "Stale"
+        }
+      },
+      "last_communication": {
+        "name": "Last successful communication"
+      },
+      "last_error": {
+        "name": "Last error",
+        "state": {
+          "none": "None",
+          "device_unavailable": "Device unavailable",
+          "connection_failed": "Connection failed",
+          "connection_lost": "Connection lost",
+          "read_failed": "Read failed"
+        }
+      },
+      "reconnect_count": {
+        "name": "Reconnect count"
+      },
+      "data_age": {
+        "name": "Data age"
       }
     }
   },

@@ -90,6 +90,12 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._push_started = False
         self._shutdown = False
         self._unavailable_logged = False
+        self._connection_status = "starting"
+        self._last_successful_communication: datetime | None = None
+        self._last_error = "none"
+        self._reconnect_count = 0
+        self._has_connected_once = False
+        self._connection_recovery_pending = False
         self._unsub_freshness_check: Callable[[], None] | None = None
         self._unsub_bluetooth_callback: Callable[[], None] | None = None
         self._unsub_connection_retry: Callable[[], None] | None = None
@@ -157,6 +163,59 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             seconds=self._scan_interval * 2
         )
 
+    @property
+    def connection_status(self) -> str:
+        """Return the latest connection lifecycle state."""
+        return self._connection_status
+
+    @property
+    def data_freshness(self) -> str:
+        """Return whether the latest sensor data is fresh, stale, or unknown."""
+        if self._last_successful_communication is None:
+            return "unknown"
+        if (
+            not self.last_update_success
+            or not self.data_is_fresh
+            or self._connection_status in {"reconnecting", "unavailable"}
+        ):
+            return "stale"
+        return "fresh"
+
+    @property
+    def last_successful_communication(self) -> datetime | None:
+        """Return the timestamp of the most recent valid device state."""
+        return self._last_successful_communication
+
+    @property
+    def last_error(self) -> str:
+        """Return a stable, non-sensitive error code for the latest failure."""
+        return self._last_error
+
+    @property
+    def reconnect_count(self) -> int:
+        """Return successful recoveries since this coordinator was created."""
+        return self._reconnect_count
+
+    @property
+    def data_age_seconds(self) -> int | None:
+        """Return seconds since the latest valid device state, if available."""
+        if self._last_successful_communication is None:
+            return None
+        return max(
+            0,
+            int(
+                (dt_util.utcnow() - self._last_successful_communication).total_seconds()
+            ),
+        )
+
+    @callback
+    @override
+    def _async_refresh_finished(self) -> None:
+        """Record successful coordinator refreshes for diagnostics."""
+        super()._async_refresh_finished()
+        if self.last_update_success:
+            self._record_success()
+
     @callback
     def _async_check_data_freshness(self, _now: datetime) -> None:
         """Refresh entity availability when polled data becomes stale."""
@@ -169,12 +228,14 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         if self.connection_mode is ConnectionMode.POLL_AND_DISCONNECT:
             ble_device = self._get_live_ble_device()
             if ble_device is None:
+                self._set_connection_error("unavailable", "device_unavailable")
                 self._log_unavailable()
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="bluetooth_device_unavailable",
                 )
 
+            self._connection_status = "connecting"
             client = GattLinkClient(
                 ble_device,
                 mode=ConnectionMode.POLL_AND_DISCONNECT,
@@ -193,7 +254,11 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     type(err).__name__,
                 )
                 if isinstance(err, GattConnectionError):
+                    self._set_connection_error("unavailable", "connection_failed")
                     self._log_unavailable()
+                else:
+                    self._last_error = "read_failed"
+                    self._connection_status = "available"
                 async_handle_connection_error(self.hass, self._config_entry, err)
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -211,11 +276,13 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             if ble_device is None:
                 if not self._unavailable_logged:
                     self._log_ble_reachability_diagnostics()
+                self._set_connection_error("unavailable", "device_unavailable")
                 self._log_unavailable()
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="bluetooth_device_unavailable",
                 )
+            self._connection_status = "connecting"
             client = GattLinkClient(
                 self._get_ble_device_for_reconnect,
                 mode=ConnectionMode.PUSH,
@@ -239,7 +306,10 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                     type(err).__name__,
                 )
                 if isinstance(err, GattConnectionError):
+                    self._set_connection_error("unavailable", "connection_failed")
                     self._log_unavailable()
+                else:
+                    self._set_connection_error("unavailable", "read_failed")
                 async_handle_connection_error(self.hass, self._config_entry, err)
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -288,6 +358,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
                 self.device_name,
                 service_info.connectable,
             )
+            return
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
@@ -423,11 +494,33 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
     def _get_ble_device_for_reconnect(self) -> BLEDevice:
         """Resolve a currently connectable device for a GATT connection."""
         if (ble_device := self._get_live_ble_device()) is None:
+            self._set_connection_error("unavailable", "device_unavailable")
+            self.async_update_listeners()
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="bluetooth_device_unavailable",
             )
         return ble_device
+
+    @callback
+    def _set_connection_error(self, status: str, error: str) -> None:
+        """Record a stable connection state and mark recovery as pending."""
+        self._connection_status = status
+        self._last_error = error
+        self._connection_recovery_pending = True
+
+    @callback
+    def _record_success(self) -> None:
+        """Record successful communication and complete a pending recovery."""
+        if self._connection_recovery_pending and self._has_connected_once:
+            self._reconnect_count += 1
+            self._connection_recovery_pending = False
+        self._has_connected_once = True
+        self._connection_status = (
+            "connected" if self.connection_mode is ConnectionMode.PUSH else "available"
+        )
+        self._last_successful_communication = dt_util.utcnow()
+        self._last_error = "none"
 
     @callback
     def _log_unavailable(self) -> None:
@@ -451,6 +544,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
     def _handle_state_update(self, state: GattDeviceState) -> None:
         """Publish state updates after the initial connection has started."""
         if self._push_started and not self._shutdown:
+            self._record_success()
             self._log_recovered()
             async_delete_proxy_slots_issue(self.hass, self._config_entry)
             self.async_set_updated_data(state)
@@ -460,6 +554,9 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         """Mark push entities unavailable while the client reconnects."""
         if self._shutdown:
             return
+        self._connection_status = "reconnecting"
+        self._last_error = "connection_lost"
+        self._connection_recovery_pending = True
         self._log_unavailable()
         self.async_set_update_error(
             UpdateFailed(

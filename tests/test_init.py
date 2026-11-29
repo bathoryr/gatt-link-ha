@@ -75,6 +75,13 @@ def _config_entry(
     return entry
 
 
+def _state_value(hass: HomeAssistant, entity_id: str) -> str:
+    """Return a state, failing clearly when the entity is missing."""
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state.state
+
+
 @pytest.mark.parametrize(
     ("data", "options", "translation_key"),
     [
@@ -357,16 +364,29 @@ async def test_poll_mode_marks_data_unavailable_when_stale_then_recovers(
     coordinator.last_update_success_time = dt_util.utcnow() - timedelta(
         seconds=interval * 2 + 1
     )
+    coordinator._last_successful_communication = coordinator.last_update_success_time
     coordinator._async_check_data_freshness(dt_util.utcnow())
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+    connection_state = hass.states.get("sensor.thingy_connection_status")
+    freshness_state = hass.states.get("sensor.thingy_data_freshness")
+    age_state = hass.states.get("sensor.thingy_data_age")
+    assert connection_state is not None
+    assert connection_state.state == "available"
+    assert freshness_state is not None
+    assert freshness_state.state == "stale"
+    assert age_state is not None
+    assert int(age_state.state) > interval * 2
 
     await coordinator.async_refresh()
     state = hass.states.get(entity_id)
+    freshness_state = hass.states.get("sensor.thingy_data_freshness")
     assert state is not None
     assert state.state == "20.0"
+    assert freshness_state is not None
+    assert freshness_state.state == "fresh"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -391,6 +411,9 @@ async def test_poll_mode_keeps_entry_loaded_when_device_is_missing(
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.runtime_data.data is None
+    assert _state_value(hass, "sensor.thingy_connection_status") == "unavailable"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "unknown"
+    assert _state_value(hass, "sensor.thingy_last_error") == "device_unavailable"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -803,8 +826,25 @@ async def test_push_setup_recovers_when_device_is_discovered(
     }
     assert register_callback.call_args.args[3] is bluetooth.BluetoothScanningMode.ACTIVE
 
+    discovery_callback = register_callback.call_args.args[1]
+    for address, connectable in (
+        ("AA:BB:CC:DD:EE:FF", False),
+        ("AA:BB:CC:DD:EE:00", True),
+    ):
+        discovery_callback(
+            SimpleNamespace(
+                address=address,
+                connectable=connectable,
+                rssi=-60,
+                device=mock_ble_device,
+            ),
+            Mock(),
+        )
+    await hass.async_block_till_done()
+    assert mock_gatt_link_client.clients == []
+
     device_available = True
-    register_callback.call_args.args[1](
+    discovery_callback(
         SimpleNamespace(
             address="AA:BB:CC:DD:EE:FF",
             connectable=True,

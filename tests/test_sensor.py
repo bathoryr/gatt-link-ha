@@ -2,10 +2,12 @@
 
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from bleak.backends.device import BLEDevice
 from custom_components.gatt_link.const import (
     CONF_CONNECTION_MODE,
     CONF_SCAN_INTERVAL,
@@ -18,6 +20,7 @@ from gatt_link_ble.const import (
     THINGY_COLOR_CHAR_UUID,
 )
 from gatt_link_ble.exceptions import GattConnectionError
+from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
     BluetoothChange,
     BluetoothServiceInfoBleak,
@@ -63,6 +66,12 @@ async def test_only_supported_sensors_are_added(
     assert set(hass.states.async_entity_ids("sensor")) == {
         "sensor.thingy_temperature",
         "sensor.thingy_battery",
+        "sensor.thingy_connection_status",
+        "sensor.thingy_data_freshness",
+        "sensor.thingy_last_successful_communication",
+        "sensor.thingy_last_error",
+        "sensor.thingy_reconnect_count",
+        "sensor.thingy_data_age",
     }
     assert _state_value(hass, "sensor.thingy_temperature") == "20.0"
     assert _state_value(hass, "sensor.thingy_battery") == "90"
@@ -155,6 +164,77 @@ async def test_push_updates_sensor_and_availability(
         for record in caplog.records
         if record.message == "Thingy is online: Bluetooth connection recovered"
     ] == ["Thingy is online: Bluetooth connection recovered"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_push_diagnostics_track_discovery_and_reconnect(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+    mock_ble_device: BLEDevice,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Diagnostic entities remain visible through startup failure and recovery."""
+    device_available = False
+    monkeypatch.setattr(
+        bluetooth,
+        "async_ble_device_from_address",
+        lambda *_args, **_kwargs: mock_ble_device if device_available else None,
+    )
+    register_callback = Mock(return_value=Mock())
+    monkeypatch.setattr(bluetooth, "async_register_callback", register_callback)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Thingy",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert _state_value(hass, "sensor.thingy_connection_status") == "unavailable"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "unknown"
+    assert _state_value(hass, "sensor.thingy_last_error") == "device_unavailable"
+    assert _state_value(hass, "sensor.thingy_reconnect_count") == "0"
+    assert (
+        _state_value(hass, "sensor.thingy_last_successful_communication") == "unknown"
+    )
+    assert _state_value(hass, "sensor.thingy_data_age") == "unknown"
+
+    device_available = True
+    register_callback.call_args.args[1](
+        SimpleNamespace(
+            address="AA:BB:CC:DD:EE:FF",
+            connectable=True,
+            rssi=-60,
+            device=mock_ble_device,
+        ),
+        Mock(),
+    )
+    await hass.async_block_till_done()
+
+    assert _state_value(hass, "sensor.thingy_connection_status") == "connected"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "fresh"
+    assert _state_value(hass, "sensor.thingy_last_error") == "none"
+    assert _state_value(hass, "sensor.thingy_reconnect_count") == "0"
+    assert (
+        _state_value(hass, "sensor.thingy_last_successful_communication") != "unknown"
+    )
+    assert _state_value(hass, "sensor.thingy_data_age") != "unknown"
+
+    client = mock_gatt_link_client.clients[0]
+    client.disconnect()
+    await hass.async_block_till_done()
+    assert _state_value(hass, "sensor.thingy_connection_status") == "reconnecting"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "stale"
+    assert _state_value(hass, "sensor.thingy_last_error") == "connection_lost"
+
+    client.publish(DEFAULT_STATE)
+    await hass.async_block_till_done()
+    assert _state_value(hass, "sensor.thingy_connection_status") == "connected"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "fresh"
+    assert _state_value(hass, "sensor.thingy_last_error") == "none"
+    assert _state_value(hass, "sensor.thingy_reconnect_count") == "1"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -259,6 +339,9 @@ async def test_poll_failure_marks_sensor_unavailable_then_recovers(
 
     assert not coordinator.last_update_success
     assert _state_value(hass, entity_id) == STATE_UNAVAILABLE
+    assert _state_value(hass, "sensor.thingy_connection_status") == "unavailable"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "stale"
+    assert _state_value(hass, "sensor.thingy_last_error") == "connection_failed"
     assert mock_gatt_link_client.outstanding_operations == 0
     assert mock_gatt_link_client.active_clients == ()
 
@@ -267,6 +350,10 @@ async def test_poll_failure_marks_sensor_unavailable_then_recovers(
 
     assert coordinator.last_update_success
     assert _state_value(hass, entity_id) == "20.0"
+    assert _state_value(hass, "sensor.thingy_connection_status") == "available"
+    assert _state_value(hass, "sensor.thingy_data_freshness") == "fresh"
+    assert _state_value(hass, "sensor.thingy_last_error") == "none"
+    assert _state_value(hass, "sensor.thingy_reconnect_count") == "1"
     assert mock_gatt_link_client.outstanding_operations == 0
     assert mock_gatt_link_client.active_clients == ()
     assert await hass.config_entries.async_unload(entry.entry_id)

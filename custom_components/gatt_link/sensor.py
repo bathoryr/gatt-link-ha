@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import override
 
 from gatt_link_ble import GattSensorData
@@ -28,11 +29,13 @@ from homeassistant.const import (
     UnitOfPressure,
     UnitOfRatio,
     UnitOfTemperature,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .coordinator import GattLinkConfigEntry, GattLinkCoordinator
 from .entity import GattLinkEntity
@@ -41,6 +44,10 @@ PARALLEL_UPDATES = 0
 
 type SensorValue = float | int | None
 type SensorValueFunction = Callable[[GattSensorData], SensorValue]
+type DiagnosticSensorValue = datetime | float | int | str | None
+type DiagnosticValueFunction = Callable[[GattLinkCoordinator], DiagnosticSensorValue]
+
+DIAGNOSTIC_SENSOR_REFRESH_INTERVAL = timedelta(seconds=30)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +148,100 @@ SENSORS: tuple[GattLinkSensorDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class GattLinkDiagnosticSensorDescription:
+    """Describe one integration lifecycle diagnostic sensor."""
+
+    entity: SensorEntityDescription
+    value_fn: DiagnosticValueFunction
+
+
+DIAGNOSTIC_SENSORS: tuple[GattLinkDiagnosticSensorDescription, ...] = (
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="connection_status",
+            translation_key="connection_status",
+            device_class=SensorDeviceClass.ENUM,
+            options=[
+                "starting",
+                "connected",
+                "reconnecting",
+                "available",
+                "unavailable",
+            ],
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:bluetooth-connect",
+        ),
+        value_fn=lambda coordinator: coordinator.connection_status,
+    ),
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="data_freshness",
+            translation_key="data_freshness",
+            device_class=SensorDeviceClass.ENUM,
+            options=["unknown", "fresh", "stale"],
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:clock-check-outline",
+        ),
+        value_fn=lambda coordinator: coordinator.data_freshness,
+    ),
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="last_successful_communication",
+            translation_key="last_communication",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:clock-outline",
+        ),
+        value_fn=lambda coordinator: coordinator.last_successful_communication,
+    ),
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="last_error",
+            translation_key="last_error",
+            device_class=SensorDeviceClass.ENUM,
+            options=[
+                "none",
+                "device_unavailable",
+                "connection_failed",
+                "connection_lost",
+                "read_failed",
+            ],
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:alert-circle-outline",
+        ),
+        value_fn=lambda coordinator: coordinator.last_error,
+    ),
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="reconnect_count",
+            translation_key="reconnect_count",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:counter",
+        ),
+        value_fn=lambda coordinator: coordinator.reconnect_count,
+    ),
+    GattLinkDiagnosticSensorDescription(
+        entity=SensorEntityDescription(
+            key="data_age",
+            translation_key="data_age",
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            suggested_display_precision=0,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=True,
+            icon="mdi:timer-outline",
+        ),
+        value_fn=lambda coordinator: coordinator.data_age_seconds,
+    ),
+)
+
+
 async def async_setup_entry(
     _hass: HomeAssistant,
     entry: GattLinkConfigEntry,
@@ -149,7 +250,7 @@ async def async_setup_entry(
     """Set up sensors for supported characteristics on this device."""
     coordinator = entry.runtime_data
     remove_listener: Callable[[], None] | None = None
-    added_sensor_keys: set[str] = set()
+    added_sensor_keys = {description.entity.key for description in DIAGNOSTIC_SENSORS}
     unique_id_prefix = format_mac(coordinator.address)
     registered_unique_ids = {
         registry_entry.unique_id
@@ -157,6 +258,11 @@ async def async_setup_entry(
             er.async_get(_hass), entry.entry_id
         )
     }
+
+    async_add_entities(
+        GattLinkDiagnosticSensor(coordinator, description)
+        for description in DIAGNOSTIC_SENSORS
+    )
 
     @callback
     def _async_remove_listener() -> None:
@@ -229,3 +335,51 @@ class GattLinkSensor(GattLinkEntity, SensorEntity):
         if self.coordinator.data is None:
             return None
         return self._value_fn(self.coordinator.data.sensors)
+
+
+class GattLinkDiagnosticSensor(GattLinkEntity, SensorEntity):
+    """Expose connection and freshness telemetry separately from device readings."""
+
+    entity_description: SensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: GattLinkCoordinator,
+        description: GattLinkDiagnosticSensorDescription,
+    ) -> None:
+        """Initialize one diagnostic sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description.entity
+        self._value_fn = description.value_fn
+        self._attr_unique_id = (
+            f"{format_mac(coordinator.address)}_{description.entity.key}"
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Keep health indicators visible while ordinary sensor data is unavailable."""
+        return True
+
+    @property
+    @override
+    def native_value(self) -> DiagnosticSensorValue:
+        """Return the latest coordinator diagnostic value."""
+        return self._value_fn(self.coordinator)
+
+    async def async_added_to_hass(self) -> None:
+        """Refresh the age sensor periodically while this entity is loaded."""
+        await super().async_added_to_hass()
+        if self.entity_description.key == "data_age":
+            self.async_on_remove(
+                async_track_time_interval(
+                    self.hass,
+                    self._async_update_data_age,
+                    DIAGNOSTIC_SENSOR_REFRESH_INTERVAL,
+                )
+            )
+
+    @callback
+    def _async_update_data_age(self, _now: datetime) -> None:
+        """Update the displayed age without refreshing ordinary sensors."""
+        self.async_write_ha_state()
