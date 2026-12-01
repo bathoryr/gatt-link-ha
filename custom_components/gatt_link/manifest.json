@@ -20,5 +20,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/infoyouth/gatt-link-ha/issues",
   "requirements": ["gatt-link-ble==0.7.1"],
-  "version": "0.8.0"
+  "version": "0.8.1"
 }

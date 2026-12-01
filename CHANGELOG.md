@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.8.1 (2026-12-01)
+
+### Bug Fixes
+
+- **deps**: Update dependency gatt-link-ble to v0.7.1
+  ([`e43520c`](https://github.com/infoyouth/gatt-link-ha/commit/e43520c6449d2a2efbe01f5ab7c597598f9b4159))
+
+### Chores
+
+- Disable Renovate release cooldown
+  ([`080519f`](https://github.com/infoyouth/gatt-link-ha/commit/080519f798bc2c79056df18650861ab87fa35114))
+
+
 ## v0.8.0 (2026-11-29)
 
 ### Bug Fixes
