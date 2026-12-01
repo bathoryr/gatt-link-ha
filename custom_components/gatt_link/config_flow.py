@@ -1,8 +1,10 @@
 """Config flow for the GATT Link integration."""
 
+import re
 from typing import Any, override
 
 import probatio
+from gatt_link_ble.const import BATTERY_SERVICE_UUID
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
@@ -19,16 +21,19 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
-    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 
 from .const import (
     CONF_ADDRESS,
     CONF_CONNECTION_MODE,
     CONF_SCAN_INTERVAL,
+    CONNECTION_MODE_ADVERTISEMENT_TRIGGERED,
     CONNECTION_MODE_POLL_AND_DISCONNECT,
     CONNECTION_MODE_PUSH,
     DEFAULT_CONNECTION_MODE,
@@ -38,10 +43,12 @@ from .const import (
 
 SUPPORTED_SERVICE_UUIDS = frozenset(
     {
+        BATTERY_SERVICE_UUID,
         "ef680100-9b35-4933-9b10-52ffa9740042",
         "0000181a-0000-1000-8000-00805f9b34fb",
     }
 )
+_MAC_ADDRESS_PATTERN = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\Z")
 
 
 class GattLinkConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -65,32 +72,23 @@ class GattLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Allow manual selection from discovered supported devices."""
-        devices = _supported_devices(self.hass)
-        if not devices:
-            return self.async_abort(reason="no_devices_found")
-
+        """Allow adding a device by its Bluetooth address."""
         if user_input is not None:
-            address = user_input[CONF_ADDRESS]
-            discovery_info = next(
-                (
-                    info
-                    for info in devices
-                    if format_mac(info.address) == format_mac(address)
-                ),
-                None,
-            )
-            if discovery_info is None:
+            address = _normalize_address(user_input.get(CONF_ADDRESS))
+            if address is None:
                 return self.async_show_form(
                     step_id="user",
-                    data_schema=_device_schema(devices),
-                    errors={"base": "invalid_device"},
+                    data_schema=_address_schema(),
+                    errors={"base": "invalid_address"},
                 )
-            return await self._async_prepare_device(discovery_info)
+            return await self._async_prepare_address(
+                address,
+                _discovered_device_name(self.hass, address),
+            )
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_device_schema(devices),
+            data_schema=_address_schema(),
         )
 
     async def async_step_reconfigure(
@@ -98,38 +96,19 @@ class GattLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Allow replacing the configured Bluetooth device."""
         entry = self._get_reconfigure_entry()
-        current_address = entry.data.get(CONF_ADDRESS)
-        devices = [
-            info
-            for info in _supported_devices(self.hass)
-            if not isinstance(current_address, str)
-            or format_mac(info.address) != format_mac(current_address)
-        ]
-        if not devices:
-            return self.async_abort(reason="no_devices_found")
-
         if user_input is not None:
-            address = user_input[CONF_ADDRESS]
-            discovery_info = next(
-                (
-                    info
-                    for info in devices
-                    if format_mac(info.address) == format_mac(address)
-                ),
-                None,
-            )
-            if discovery_info is None:
+            address = _normalize_address(user_input.get(CONF_ADDRESS))
+            if address is None:
                 return self.async_show_form(
                     step_id="reconfigure",
-                    data_schema=_device_schema(devices),
-                    errors={"base": "invalid_device"},
+                    data_schema=_address_schema(),
+                    errors={"base": "invalid_address"},
                     description_placeholders={"name": entry.title},
                 )
 
-            unique_id = format_mac(discovery_info.address)
             configured_entry = (
                 self.hass.config_entries.async_entry_for_domain_unique_id(
-                    DOMAIN, unique_id
+                    DOMAIN, address
                 )
             )
             if (
@@ -138,21 +117,22 @@ class GattLinkConfigFlow(ConfigFlow, domain=DOMAIN):
             ):
                 return self.async_show_form(
                     step_id="reconfigure",
-                    data_schema=_device_schema(devices),
+                    data_schema=_address_schema(),
                     errors={"base": "already_configured"},
                     description_placeholders={"name": entry.title},
                 )
 
+            name = _discovered_device_name(self.hass, address) or address
             return self.async_update_reload_and_abort(
                 entry,
-                unique_id=unique_id,
-                title=discovery_info.name or discovery_info.address,
-                data={CONF_ADDRESS: discovery_info.address},
+                unique_id=address,
+                title=name,
+                data={CONF_ADDRESS: address},
             )
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_device_schema(devices),
+            data_schema=_address_schema(),
             description_placeholders={"name": entry.title},
         )
 
@@ -160,9 +140,23 @@ class GattLinkConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
         """Set up device identity and ask for confirmation."""
-        self._address = discovery_info.address
-        self._name = discovery_info.name or discovery_info.address
-        await self.async_set_unique_id(format_mac(discovery_info.address))
+        return await self._async_prepare_address(
+            discovery_info.address,
+            discovery_info.name,
+        )
+
+    async def _async_prepare_address(
+        self,
+        address: str,
+        name: str | None = None,
+    ) -> ConfigFlowResult:
+        """Set up device identity and ask for confirmation."""
+        normalized_address = _normalize_address(address)
+        if normalized_address is None:
+            return self.async_abort(reason="invalid_device")
+        self._address = normalized_address
+        self._name = name or normalized_address
+        await self.async_set_unique_id(normalized_address)
         self._abort_if_unique_id_configured()
         self.context["title_placeholders"] = {"name": self._name}
         return await self.async_step_bluetooth_confirm()
@@ -242,6 +236,7 @@ class GattLinkOptionsFlow(OptionsFlow):
                         options=[
                             CONNECTION_MODE_PUSH,
                             CONNECTION_MODE_POLL_AND_DISCONNECT,
+                            CONNECTION_MODE_ADVERTISEMENT_TRIGGERED,
                         ],
                         mode=SelectSelectorMode.DROPDOWN,
                         translation_key=CONF_CONNECTION_MODE,
@@ -262,44 +257,39 @@ class GattLinkOptionsFlow(OptionsFlow):
         )
 
 
-def _supported_devices(
-    hass: HomeAssistant,
-) -> list[BluetoothServiceInfoBleak]:
-    """Return discovered, connectable devices supported by this integration."""
-    return [
-        info
-        for info in async_discovered_service_info(hass, connectable=True)
-        if _is_supported_device(info)
-    ]
-
-
 def _is_supported_device(discovery_info: BluetoothServiceInfoBleak) -> bool:
     """Check whether an advertisement includes a supported service."""
     return not SUPPORTED_SERVICE_UUIDS.isdisjoint(discovery_info.service_uuids)
 
 
-def _device_schema(
-    devices: list[BluetoothServiceInfoBleak],
-) -> probatio.Schema:
-    """Build the manual device-selection schema."""
-    options: list[SelectOptionDict] = [
-        SelectOptionDict(
-            label=(
-                f"{info.name} ({info.address})"
-                if info.name and info.name != info.address
-                else info.address
-            ),
-            value=info.address,
-        )
-        for info in devices
-    ]
+def _address_schema() -> probatio.Schema:
+    """Build the Bluetooth address form schema."""
     return probatio.Schema(
         {
-            probatio.Required(CONF_ADDRESS): SelectSelector(
-                SelectSelectorConfig(
-                    options=options,
-                    mode=SelectSelectorMode.DROPDOWN,
-                )
+            probatio.Required(CONF_ADDRESS): TextSelector(
+                TextSelectorConfig(type=TextSelectorType.TEXT)
             )
         }
+    )
+
+
+def _normalize_address(value: object) -> str | None:
+    """Validate and normalize a colon- or hyphen-delimited Bluetooth address."""
+    if not isinstance(value, str):
+        return None
+    address = value.strip().replace("-", ":")
+    if not _MAC_ADDRESS_PATTERN.fullmatch(address):
+        return None
+    return format_mac(address)
+
+
+def _discovered_device_name(hass: HomeAssistant, address: str) -> str | None:
+    """Return a known device name without requiring a supported advertised service."""
+    return next(
+        (
+            info.name
+            for info in async_discovered_service_info(hass, connectable=True)
+            if format_mac(info.address) == address and info.name
+        ),
+        None,
     )

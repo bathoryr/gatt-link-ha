@@ -1,5 +1,9 @@
 """Home Assistant integration for GATT Link BLE devices."""
 
+import asyncio
+import time
+
+from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
@@ -7,9 +11,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_registry import EventEntityRegistryUpdatedData
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 
+from .const import ADVERTISEMENT_POLL_COOLDOWN_SECONDS
 from .coordinator import GattLinkConfigEntry, GattLinkCoordinator
 
 PLATFORMS = (Platform.SENSOR,)
+
+WAKE_UP_DELAY_SECONDS = 2.0
 
 
 async def async_setup_entry(
@@ -20,7 +27,9 @@ async def async_setup_entry(
     coordinator = GattLinkCoordinator(hass, entry)
     entry.runtime_data = coordinator
     coordinator.start_connection_recovery()
-    await coordinator.async_refresh()
+    if not coordinator.advertisement_triggered:
+        await coordinator.async_refresh()
+    _register_advertisement_poll(hass, entry, coordinator)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entity_ids = [
@@ -65,3 +74,55 @@ async def async_reload_entry(
 ) -> None:
     """Reload the integration when its options change."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _register_advertisement_poll(
+    hass: HomeAssistant,
+    entry: GattLinkConfigEntry,
+    coordinator: GattLinkCoordinator,
+) -> None:
+    """Register a Bluetooth callback to poll once when a connectable ad arrives."""
+    if not coordinator.advertisement_triggered:
+        return
+
+    last_adv_poll_time: float | None = None
+    poll_scheduled = False
+    device_address = coordinator.address
+
+    async def _async_delayed_refresh() -> None:
+        nonlocal poll_scheduled
+        try:
+            await asyncio.sleep(WAKE_UP_DELAY_SECONDS)
+            await coordinator.async_request_refresh()
+        finally:
+            poll_scheduled = False
+
+    @callback
+    def _async_on_advertisement(
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        nonlocal last_adv_poll_time, poll_scheduled
+        if not service_info.connectable or poll_scheduled:
+            return
+        now = time.monotonic()
+        if (
+            last_adv_poll_time is not None
+            and now - last_adv_poll_time < ADVERTISEMENT_POLL_COOLDOWN_SECONDS
+        ):
+            return
+        last_adv_poll_time = now
+        poll_scheduled = True
+        hass.async_create_task(_async_delayed_refresh())
+
+    entry.async_on_unload(
+        bluetooth.async_register_callback(
+            hass,
+            _async_on_advertisement,
+            bluetooth.BluetoothCallbackMatcher(
+                address=device_address,
+                connectable=True,
+            ),
+            bluetooth.BluetoothScanningMode.PASSIVE,
+        )
+    )

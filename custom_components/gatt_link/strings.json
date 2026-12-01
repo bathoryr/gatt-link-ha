@@ -2,21 +2,21 @@
   "config": {
     "step": {
       "user": {
-        "title": "Select a Bluetooth device",
-        "description": "Choose a nearby connectable BLE device.",
+        "title": "Add a device by MAC address",
+        "description": "Enter the MAC address of a nearby connectable Bluetooth device.",
         "data": {
-          "address": "Bluetooth device"
+          "address": "Bluetooth MAC address"
         }
       },
       "bluetooth_confirm": {
         "title": "Set up {name}",
-        "description": "Confirm the setup of this Bluetooth device."
+        "description": "Confirm setup. The device must be in range and connectable; its supported sensors are checked after connecting."
       },
       "reconfigure": {
-        "title": "Select a replacement device",
-        "description": "Choose a nearby supported device to replace {name}.",
+        "title": "Replace the Bluetooth device",
+        "description": "Enter the MAC address of a nearby connectable device to replace {name}.",
         "data": {
-          "address": "Bluetooth device"
+          "address": "Bluetooth MAC address"
         }
       }
     },
@@ -24,6 +24,7 @@
       "cannot_connect": "Unable to connect to the device.",
       "no_devices_found": "No supported BLE devices were found.",
       "invalid_device": "The selected device is not supported.",
+      "invalid_address": "Enter a valid Bluetooth MAC address.",
       "already_configured": "This device is already configured."
     },
     "abort": {
@@ -50,7 +51,8 @@
     "connection_mode": {
       "options": {
         "push": "Push notifications",
-        "poll_and_disconnect": "Poll and disconnect"
+        "poll_and_disconnect": "Poll and disconnect",
+        "advertisement_triggered": "Advertisement-triggered (passive scan)"
       }
     }
   },

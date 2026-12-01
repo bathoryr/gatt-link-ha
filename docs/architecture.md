@@ -9,7 +9,7 @@ GATT Link connects supported Bluetooth devices into Home Assistant through the `
 
 ## Core responsibilities
 - Bluetooth discovery and config flow
-- coordinator-driven polling and push updates
+- coordinator-driven push, interval polling, and advertisement-triggered polling
 - sensor entity creation and registry hygiene
 - availability, freshness, and connection lifecycle diagnostics
 - diagnostics redaction and repair issue handling

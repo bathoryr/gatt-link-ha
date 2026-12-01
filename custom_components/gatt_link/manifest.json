@@ -4,6 +4,10 @@
   "bluetooth": [
     {
       "connectable": true,
+      "service_uuid": "0000180f-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "connectable": true,
       "service_uuid": "ef680100-9b35-4933-9b10-52ffa9740042"
     },
     {

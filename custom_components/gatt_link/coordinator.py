@@ -32,9 +32,12 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ADVERTISEMENT_POLL_COOLDOWN_SECONDS,
     CONF_ADDRESS,
     CONF_CONNECTION_MODE,
     CONF_SCAN_INTERVAL,
+    CONNECTION_MODE_ADVERTISEMENT_TRIGGERED,
+    CONNECTION_MODE_POLL_AND_DISCONNECT,
     DEFAULT_CONNECTION_MODE,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -49,7 +52,7 @@ CONNECTION_RETRY_INTERVAL = timedelta(seconds=30)
 
 
 class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
-    """Fetch sensor state and manage the push connection lifecycle."""
+    """Fetch sensor state and manage the BLE connection lifecycle."""
 
     def __init__(
         self,
@@ -67,9 +70,17 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self.address = format_mac(address)
         self.device_name = config_entry.title
 
+        configured_mode = config_entry.options.get(
+            CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE
+        )
+        self.advertisement_triggered = (
+            configured_mode == CONNECTION_MODE_ADVERTISEMENT_TRIGGERED
+        )
         try:
             self.connection_mode = ConnectionMode(
-                config_entry.options.get(CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE)
+                CONNECTION_MODE_POLL_AND_DISCONNECT
+                if self.advertisement_triggered
+                else configured_mode
             )
         except ValueError as err:
             raise ConfigEntryError(
@@ -104,7 +115,10 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
 
         update_interval = (
             timedelta(seconds=self._scan_interval)
-            if self.connection_mode is ConnectionMode.POLL_AND_DISCONNECT
+            if (
+                self.connection_mode is ConnectionMode.POLL_AND_DISCONNECT
+                and not self.advertisement_triggered
+            )
             else None
         )
         super().__init__(
@@ -118,6 +132,11 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
 
     def start_freshness_check(self) -> None:
         """Track freshness after the first successful coordinator refresh."""
+        freshness_check_interval = (
+            ADVERTISEMENT_POLL_COOLDOWN_SECONDS
+            if self.advertisement_triggered
+            else self._scan_interval
+        )
         if (
             self.connection_mode is ConnectionMode.POLL_AND_DISCONNECT
             and self._unsub_freshness_check is None
@@ -125,11 +144,17 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             self._unsub_freshness_check = async_track_time_interval(
                 self.hass,
                 self._async_check_data_freshness,
-                timedelta(seconds=self._scan_interval),
+                timedelta(seconds=freshness_check_interval),
             )
 
     def start_connection_recovery(self) -> None:
         """Retry startup when Bluetooth sees the configured device again."""
+        if self.advertisement_triggered:
+            _LOGGER.debug(
+                "Waiting for a passive connectable advertisement from %s",
+                self.device_name,
+            )
+            return
         _LOGGER.debug(
             "Registering connectable-device discovery callback for %s (mode=%s)",
             self.device_name,
@@ -161,8 +186,13 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
             return True
         if self.last_update_success_time is None:
             return False
+        freshness_window = (
+            ADVERTISEMENT_POLL_COOLDOWN_SECONDS * 2
+            if self.advertisement_triggered
+            else self._scan_interval * 2
+        )
         return dt_util.utcnow() - self.last_update_success_time <= timedelta(
-            seconds=self._scan_interval * 2
+            seconds=freshness_window
         )
 
     @property

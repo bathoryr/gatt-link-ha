@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 from custom_components.gatt_link.const import DOMAIN
+from gatt_link_ble.const import BATTERY_SERVICE_UUID
 
 PROJECT_ROOT = Path(__file__).parents[1]
 
@@ -33,6 +34,11 @@ def test_manifest_uses_project_domain_and_ble_pin() -> None:
     ]
 
     assert manifest["domain"] == DOMAIN
+    assert {
+        service["service_uuid"]
+        for service in manifest["bluetooth"]
+        if service["connectable"]
+    } >= {BATTERY_SERVICE_UUID}
     assert len(project_ble_requirements) == 1
     assert len(manifest_ble_requirements) == 1
     assert project_ble_requirements == manifest_ble_requirements

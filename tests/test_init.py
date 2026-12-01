@@ -10,10 +10,12 @@ from unittest.mock import Mock
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
+from custom_components import gatt_link as integration_module
 from custom_components.gatt_link import coordinator as coordinator_module
 from custom_components.gatt_link.const import (
     CONF_CONNECTION_MODE,
     CONF_SCAN_INTERVAL,
+    CONNECTION_MODE_ADVERTISEMENT_TRIGGERED,
     CONNECTION_MODE_POLL_AND_DISCONNECT,
     DOMAIN,
 )
@@ -340,6 +342,68 @@ async def test_poll_mode_uses_configured_interval(
     assert len(mock_gatt_link_client.clients) == 2
     assert mock_gatt_link_client.clients[1].poll_calls == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_advertisement_mode_polls_passively_after_device_advertises(
+    hass: HomeAssistant,
+    mock_gatt_link_client: FakeGattLinkClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Advertisement mode waits without connecting, then polls once and disconnects."""
+    registration_unsubscribe = Mock()
+    register_callback = Mock(return_value=registration_unsubscribe)
+    monkeypatch.setattr(bluetooth, "async_register_callback", register_callback)
+    monkeypatch.setattr(integration_module, "WAKE_UP_DELAY_SECONDS", 0.0)
+    entry = _config_entry(
+        hass,
+        {CONF_CONNECTION_MODE: CONNECTION_MODE_ADVERTISEMENT_TRIGGERED},
+    )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coordinator = entry.runtime_data
+    assert coordinator.advertisement_triggered
+    assert coordinator.connection_mode is ConnectionMode.POLL_AND_DISCONNECT
+    assert coordinator.update_interval is None
+    assert coordinator.data is None
+    assert mock_gatt_link_client.clients == []
+    register_callback.assert_called_once()
+    registration = register_callback.call_args
+    assert registration.args[2] == {
+        "address": coordinator.address,
+        "connectable": True,
+    }
+    assert registration.args[3] is bluetooth.BluetoothScanningMode.PASSIVE
+
+    advertisement_callback = registration.args[1]
+    advertisement_callback(
+        SimpleNamespace(
+            address=coordinator.address,
+            connectable=True,
+            rssi=-60,
+        ),
+        Mock(),
+    )
+    await hass.async_block_till_done()
+
+    assert len(mock_gatt_link_client.clients) == 1
+    assert mock_gatt_link_client.clients[0].mode is ConnectionMode.POLL_AND_DISCONNECT
+    assert mock_gatt_link_client.clients[0].poll_calls == 1
+    assert coordinator.data is not None
+
+    advertisement_callback(
+        SimpleNamespace(
+            address=coordinator.address,
+            connectable=True,
+            rssi=-60,
+        ),
+        Mock(),
+    )
+    await hass.async_block_till_done()
+    assert len(mock_gatt_link_client.clients) == 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    registration_unsubscribe.assert_called_once()
 
 
 @pytest.mark.asyncio
