@@ -3,7 +3,7 @@
   "extends": ["config:recommended"],
   "enabledManagers": ["pep621", "homeassistant-manifest", "github-actions"],
   "schedule": ["before 6am on Monday"],
-  "minimumReleaseAge": "3 days",
+  "minimumReleaseAge": null,
   "automerge": false,
   "vulnerabilityAlerts": {
     "enabled": true
