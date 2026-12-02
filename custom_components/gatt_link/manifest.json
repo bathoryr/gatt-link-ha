@@ -16,13 +16,13 @@
     }
   ],
   "categories": ["sensors"],
-  "codeowners": ["@infoyouth"],
+  "codeowners": ["@bathoryr"],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
-  "documentation": "https://github.com/infoyouth/gatt-link-ha",
+  "documentation": "https://github.com/bathoryr/gatt-link-ha",
   "integration_type": "device",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/infoyouth/gatt-link-ha/issues",
+  "issue_tracker": "https://github.com/bathoryr/gatt-link-ha/issues",
   "requirements": ["gatt-link-ble==0.7.1"],
   "version": "0.8.1"
 }
