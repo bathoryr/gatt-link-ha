@@ -1,17 +1,19 @@
 # GATT Link
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/infoyouth/gatt-link-ha)
-[![GitHub release](https://img.shields.io/github/v/release/infoyouth/gatt-link-ha)](https://github.com/infoyouth/gatt-link-ha/releases)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/bathoryr/gatt-link-ha)
+[![GitHub release](https://img.shields.io/github/v/release/bathoryr/gatt-link-ha)](https://github.com/bathoryr/gatt-link-ha/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
-GATT Link integrates Nordic Thingy devices and compatible Bluetooth SIG environmental sensors with Home Assistant over Bluetooth. It exposes live sensor readings such as temperature, humidity, pressure, eCO2, TVOC, and battery state as Home Assistant entities.
+This project is based on the [original GATT Link integration](https://github.com/infoyouth/gatt-link-ha), which focused on Nordic Thingy environmental sensors. It keeps the GATT Link name and extends support to compatible connectable Bluetooth LE devices with supported GATT characteristics, including battery-profile devices that do not advertise their Battery Service.
+
+Add a device by MAC address or through Bluetooth discovery. The integration connects only when its selected mode calls for it: continuously for Push, on a schedule for Poll and disconnect, or after a fresh connectable advertisement for Advertisement-triggered mode. It exposes supported readings such as temperature, humidity, pressure, eCO2, TVOC, and battery level as Home Assistant entities.
 
 ## Quick links
 
 [![Open in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=gatt_link)
-[![Add Integration via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?repository=infoyouth/gatt-link-ha)
+[![Add Integration via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?repository=bathoryr/gatt-link-ha)
 
-* **Source & issues:** [GitHub repository](https://github.com/infoyouth/gatt-link-ha) | [Report a bug](https://github.com/infoyouth/gatt-link-ha/issues)
+* **Source & issues:** [GitHub repository](https://github.com/bathoryr/gatt-link-ha) | [Report a bug](https://github.com/bathoryr/gatt-link-ha/issues)
 
 ## Installation
 
@@ -62,12 +64,14 @@ The integration adds diagnostic-category entities for connection status, data fr
 
 In Push mode, connection status reflects the persistent BLE connection. In Poll and disconnect and Advertisement-triggered modes, **Available** means the most recent poll connected successfully; the BLE connection is closed after each poll. Data freshness is **Stale** when a poll fails, the polling data exceeds two configured intervals (or ten hours in Advertisement-triggered mode), or a Push connection is lost. Data age is shown in seconds and refreshes periodically. The reconnect count tracks successful recoveries since the config entry was loaded.
 
+The battery sensor retains its last successfully read value when other sensor readings become stale or unavailable. Use the last-communication and data-freshness entities to determine how current that value is.
+
 ## Troubleshooting
 
 - Device not discovered automatically: enter its MAC address in the integration setup flow; it must be powered, nearby, and connectable.
 - Connection fails through an ESP32 proxy: free a connection slot or switch the device to Poll and disconnect.
 - Values update less often than expected: check the selected connection mode and polling interval.
-- Entities are unavailable: confirm Bluetooth range, adapter availability, and proxy reachability.
+- Measurement entities are unavailable: confirm Bluetooth range, adapter availability, and proxy reachability. The battery sensor retains its last reading; check data freshness and last communication to assess it.
 - Need diagnostics: use the integration diagnostics export; addresses and IDs are automatically redacted.
 
 ## Contributor documentation

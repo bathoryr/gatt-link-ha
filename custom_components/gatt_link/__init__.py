@@ -1,6 +1,7 @@
 """Home Assistant integration for GATT Link BLE devices."""
 
 import asyncio
+import logging
 import time
 
 from homeassistant.components import bluetooth
@@ -8,11 +9,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.entity_registry import EventEntityRegistryUpdatedData
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 
 from .const import ADVERTISEMENT_POLL_COOLDOWN_SECONDS
 from .coordinator import GattLinkConfigEntry, GattLinkCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = (Platform.SENSOR,)
 
@@ -87,7 +91,8 @@ def _register_advertisement_poll(
 
     last_adv_poll_time: float | None = None
     poll_scheduled = False
-    device_address = coordinator.address
+    device_address = coordinator.address.upper()
+    callback_addresses = tuple(dict.fromkeys((device_address, device_address.lower())))
 
     async def _async_delayed_refresh() -> None:
         nonlocal poll_scheduled
@@ -100,10 +105,13 @@ def _register_advertisement_poll(
     @callback
     def _async_on_advertisement(
         service_info: bluetooth.BluetoothServiceInfoBleak,
-        change: bluetooth.BluetoothChange,
     ) -> None:
         nonlocal last_adv_poll_time, poll_scheduled
-        if not service_info.connectable or poll_scheduled:
+        if (
+            not service_info.connectable
+            or format_mac(service_info.address) != coordinator.address
+            or poll_scheduled
+        ):
             return
         now = time.monotonic()
         if (
@@ -113,16 +121,24 @@ def _register_advertisement_poll(
             return
         last_adv_poll_time = now
         poll_scheduled = True
+        _LOGGER.debug(
+            "Connectable advertisement received for %s; scheduling a poll",
+            coordinator.device_name,
+        )
         hass.async_create_task(_async_delayed_refresh())
 
-    entry.async_on_unload(
-        bluetooth.async_register_callback(
+    unregister_callbacks = [
+        bluetooth.async_register_advertisement_callback(
             hass,
             _async_on_advertisement,
-            bluetooth.BluetoothCallbackMatcher(
-                address=device_address,
-                connectable=True,
-            ),
-            bluetooth.BluetoothScanningMode.PASSIVE,
+            callback_address,
         )
-    )
+        for callback_address in callback_addresses
+    ]
+
+    @callback
+    def _async_unregister_advertisement_callbacks() -> None:
+        for unregister in unregister_callbacks:
+            unregister()
+
+    entry.async_on_unload(_async_unregister_advertisement_callbacks)

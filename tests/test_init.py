@@ -345,15 +345,15 @@ async def test_poll_mode_uses_configured_interval(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("address_case", ["upper", "lower"])
 async def test_advertisement_mode_polls_passively_after_device_advertises(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
+    mock_ble_device: BLEDevice,
     monkeypatch: pytest.MonkeyPatch,
+    address_case: str,
 ) -> None:
     """Advertisement mode waits without connecting, then polls once and disconnects."""
-    registration_unsubscribe = Mock()
-    register_callback = Mock(return_value=registration_unsubscribe)
-    monkeypatch.setattr(bluetooth, "async_register_callback", register_callback)
     monkeypatch.setattr(integration_module, "WAKE_UP_DELAY_SECONDS", 0.0)
     entry = _config_entry(
         hass,
@@ -367,43 +367,78 @@ async def test_advertisement_mode_polls_passively_after_device_advertises(
     assert coordinator.update_interval is None
     assert coordinator.data is None
     assert mock_gatt_link_client.clients == []
-    register_callback.assert_called_once()
-    registration = register_callback.call_args
-    assert registration.args[2] == {
-        "address": coordinator.address,
-        "connectable": True,
-    }
-    assert registration.args[3] is bluetooth.BluetoothScanningMode.PASSIVE
 
-    advertisement_callback = registration.args[1]
-    advertisement_callback(
-        SimpleNamespace(
-            address=coordinator.address,
-            connectable=True,
-            rssi=-60,
-        ),
-        Mock(),
+    scanner = _TestBluetoothScanner(
+        source="advertisement-triggered-test",
+        adapter="test-adapter",
+        connectable=True,
     )
-    await hass.async_block_till_done()
-
-    assert len(mock_gatt_link_client.clients) == 1
-    assert mock_gatt_link_client.clients[0].mode is ConnectionMode.POLL_AND_DISCONNECT
-    assert mock_gatt_link_client.clients[0].poll_calls == 1
-    assert coordinator.data is not None
-
-    advertisement_callback(
-        SimpleNamespace(
-            address=coordinator.address,
-            connectable=True,
-            rssi=-60,
-        ),
-        Mock(),
+    unsubscribe_scanner = bluetooth.async_register_scanner(hass, scanner)
+    entry_loaded = True
+    advertisement_address = (
+        coordinator.address.upper()
+        if address_case == "upper"
+        else coordinator.address.lower()
     )
-    await hass.async_block_till_done()
-    assert len(mock_gatt_link_client.clients) == 1
+    try:
+        scanner._async_on_advertisement(
+            address=advertisement_address,
+            rssi=-60,
+            local_name="Thingy",
+            service_uuids=[],
+            service_data={},
+            manufacturer_data={},
+            tx_power=None,
+            details={},
+            advertisement_monotonic_time=time.monotonic(),
+        )
+        await hass.async_block_till_done()
 
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    registration_unsubscribe.assert_called_once()
+        assert len(mock_gatt_link_client.clients) == 1
+        assert (
+            mock_gatt_link_client.clients[0].mode is ConnectionMode.POLL_AND_DISCONNECT
+        )
+        assert mock_gatt_link_client.clients[0].poll_calls == 1
+        assert coordinator.data is not None
+
+        scanner._async_on_advertisement(
+            address=advertisement_address,
+            rssi=-60,
+            local_name="Thingy",
+            service_uuids=[],
+            service_data={},
+            manufacturer_data={},
+            tx_power=None,
+            details={},
+            advertisement_monotonic_time=time.monotonic(),
+        )
+        await hass.async_block_till_done()
+        assert len(mock_gatt_link_client.clients) == 1
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        entry_loaded = False
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        entry_loaded = True
+        await hass.async_block_till_done()
+        assert len(mock_gatt_link_client.clients) == 1
+
+        scanner._async_on_advertisement(
+            address=advertisement_address,
+            rssi=-60,
+            local_name="Thingy",
+            service_uuids=[],
+            service_data={},
+            manufacturer_data={},
+            tx_power=None,
+            details={},
+            advertisement_monotonic_time=time.monotonic(),
+        )
+        await hass.async_block_till_done()
+        assert len(mock_gatt_link_client.clients) == 2
+    finally:
+        unsubscribe_scanner()
+        if entry_loaded:
+            assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.asyncio
@@ -411,7 +446,7 @@ async def test_poll_mode_marks_data_unavailable_when_stale_then_recovers(
     hass: HomeAssistant,
     mock_gatt_link_client: FakeGattLinkClientFactory,
 ) -> None:
-    """Polled entities become unavailable after two missed update intervals."""
+    """Stale measurements turn unavailable while battery retains its last value."""
     interval = 37
     entry = _config_entry(
         hass,
@@ -434,6 +469,7 @@ async def test_poll_mode_marks_data_unavailable_when_stale_then_recovers(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+    assert _state_value(hass, "sensor.thingy_battery") == "90"
     connection_state = hass.states.get("sensor.thingy_connection_status")
     freshness_state = hass.states.get("sensor.thingy_data_freshness")
     age_state = hass.states.get("sensor.thingy_data_age")
@@ -936,7 +972,7 @@ async def test_push_setup_recovers_when_device_is_discovered(
     assert entry.runtime_data.data is None
     assert hass.states.get("sensor.thingy_temperature") is None
     assert register_callback.call_args.args[2] == {
-        "address": "aa:bb:cc:dd:ee:ff",
+        "address": "AA:BB:CC:DD:EE:FF",
         "connectable": True,
     }
     assert register_callback.call_args.args[3] is bluetooth.BluetoothScanningMode.ACTIVE

@@ -331,6 +331,15 @@ class GattLinkSensor(GattLinkEntity, SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Keep the last known battery reading available when data is stale."""
+        if self.entity_description.key == "battery":
+            state = self.coordinator.data
+            return state is not None and self._value_fn(state.sensors) is not None
+        return super().available
+
+    @property
+    @override
     def native_value(self) -> SensorValue:
         """Return the latest sensor value."""
         if self.coordinator.data is None:

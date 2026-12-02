@@ -163,7 +163,7 @@ class GattLinkCoordinator(TimestampDataUpdateCoordinator[GattDeviceState]):
         self._unsub_bluetooth_callback = bluetooth.async_register_callback(
             self.hass,
             self._async_handle_device_discovered,
-            {"address": self.address, "connectable": True},
+            {"address": self.address.upper(), "connectable": True},
             bluetooth.BluetoothScanningMode.ACTIVE,
             replay=bluetooth.BluetoothCallbackReplay.NEWEST_FIRST,
         )
